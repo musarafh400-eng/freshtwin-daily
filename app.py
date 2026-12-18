@@ -24,8 +24,8 @@ PRESETS = {k: v for k, v in json.load(open(os.path.join(HERE, 'data', 'presets.j
 SKU = {'Broccoli': ('BROC-001', '🥦'), 'Shanghai bok choy': ('BOKC-001', '🥬'), 'Wuhu green pepper': ('PEPR-001', '🫑'),
        'Xixia shiitake': ('SHII-001', '🍄')}
 GREEN, GREY, AMBER, RED = '#2f6f4f', '#9a9a9a', '#c08a2e', '#b04a4a'
-POL_COL = {'Store practice': GREY, 'Deterministic twin': AMBER, 'Stochastic twin (fixed plan)': '#5b8fb9',
-           'Twin + autonomous agent': GREEN}
+POL_COL = {'Store practice': GREY, 'Twin lot at store price': '#8a5cc2', 'Deterministic twin': AMBER,
+           'Stochastic twin (fixed plan)': '#5b8fb9', 'Twin + autonomous agent': GREEN}
 
 st.set_page_config(page_title='FreshTwin Daily - digital twin for perishable food', page_icon='🥦', layout='wide')
 st.markdown("""<style>
@@ -47,7 +47,7 @@ def pct(x): return '–' if x is None or not np.isfinite(x) else f"{100 * x:.1f}
 st.sidebar.markdown('<div style="font-size:1.7rem">🥦 🥕 🍅 🥬 🍆 🫑</div>', unsafe_allow_html=True)
 st.sidebar.title('Inputs')
 st.sidebar.subheader('Run')
-policy = st.sidebar.selectbox('Decision policy in the test period', POLICIES, index=3)
+policy = st.sidebar.selectbox('Decision policy in the test period', POLICIES, index=POLICIES.index('Twin + autonomous agent'))
 c_a, c_b = st.sidebar.columns(2)
 seed = int(c_a.number_input('Random seed', 0, 9999, 7))
 warmup = int(c_b.number_input('Warm-up days', 60, 730, 365, help='The store runs its usual practice while the twin '
@@ -279,7 +279,7 @@ with tabs[2]:
                  f"{info.get('lam_used', np.nan):.3f}/day · rule: {info.get('rule')}")
         st.markdown('**Current plan**')
         st.dataframe(pd.DataFrame([{'made on day': pl.day, 'reason': pl.reason, 'price p*': round(pl.p, 3), 'z* (average day)': round(pl.z, 3),
-                                    'expected profit (average day)': round(pl.val, 2), 'certificate gap': f'{pl.gap:.0e}',
+                                    'expected profit (average day)': round(pl.val, 2), 'certificate gap': f'{pl.gap:.0e}' if np.isfinite(pl.gap) else '– (price fixed)',
                                     'a estimate': round(pl.a_hat, 2), 'λ nominal': round(pl.lam_nominal, 3),
                                     'CV of F': round(pl.cv, 2), 'wholesale price': round(pl.c1, 3)}]), hide_index=True, width='stretch')
         st.markdown('**Plan for the next 7 days** (the forecast decays towards the weekday pattern; Corollary 1: only the lot changes)')
@@ -397,7 +397,7 @@ with tabs[5]:
     st.subheader('Compare decision policies on the same simulated store')
     st.write('Each policy runs on identical demand, temperatures, prices and events (same seed), after the same warm-up.')
     if st.button('Run comparison') or st.session_state.get('cmp_cfg') == cfg:
-        with st.spinner('Running four policies over the test period (20–60 s)…'):
+        with st.spinner('Running five policies over the test period (30–90 s)…'):
             kk, ser = run_comparison(cfg)
         st.session_state.cmp_cfg = cfg
         base = kk['Store practice']['profit']
@@ -410,9 +410,11 @@ with tabs[5]:
                         color=alt.Color('policy', title=None, scale=alt.Scale(domain=list(POL_COL), range=list(POL_COL.values())),
                                         legend=alt.Legend(orient='bottom', labelLimit=300))).properties(height=320, title='Cumulative profit in the test period'),
                         width='stretch')
-        st.caption('Store practice keeps the usual price and orders (1 + margin) × last week\'s mean sales. The deterministic twin '
-                   'uses the same estimates and optimiser with ε ≡ 1 (it stocks the forecast mean). The stochastic twin keeps the '
-                   'plan made at hand-over; the agent re-plans on demand, cost, horizon and cold-chain triggers.')
+        st.caption('Store practice keeps the usual price and orders (1 + margin) × last week\'s mean sales. The twin lot at store '
+                   'price keeps that price and orders the optimal lot (Proposition 2, Corollary 1). The deterministic twin uses the same '
+                   'estimates and optimiser with ε ≡ 1 (it stocks the forecast mean). The stochastic twin keeps the plan made at '
+                   'hand-over; the agent re-plans on demand, cost, horizon and cold-chain triggers. One seed is one simulated history: '
+                   'over 30 seeds (see the article) the agent lowers waste but earns on average the same as the fixed plan.')
 
 # ------------------------------------------------------------------------------------------------------ agent log
 with tabs[6]:
@@ -424,7 +426,7 @@ with tabs[6]:
     if tw.plans:
         st.markdown('**Plans**')
         pl = pd.DataFrame([asdict(p_) for p_ in tw.plans]).iloc[::-1]
-        pl = pl.assign(gap=pl.gap.map(lambda g: f'{g:.0e}'), j=pl.j + 1).round(dict(p=2, z=3, val=2, a_hat=2, lam_ref=4, lam_nominal=4, psi=2, cv=2, c1=3))
+        pl = pl.assign(gap=pl.gap.map(lambda g: f'{g:.0e}' if np.isfinite(g) else '–'), j=pl.j + 1).round(dict(p=2, z=3, val=2, a_hat=2, lam_ref=4, lam_nominal=4, psi=2, cv=2, c1=3))
         pl = pl.rename(columns=dict(day='day', reason='reason', p='price p*', z='z*', val='expected profit', gap='certificate gap', j='bracket',
                                     a_hat='a estimate', lam_ref='λ at 4 °C', lam_nominal='λ nominal', psi='ψ', cv='CV of F', c1='wholesale price'))
         st.dataframe(pl, hide_index=True, width='stretch', column_config={'reason': st.column_config.TextColumn(width='medium')})
