@@ -1,7 +1,7 @@
 # FreshTwin Daily
 
 A closed-loop digital twin for the daily pricing and stocking of a perishable item. It accompanies the article
-*Break-even quantity discounts for deteriorating items: A price-setting newsvendor model applied to fresh vegetables*.
+*A price-setting newsvendor model for deteriorating items under all-units quantity discounts: Break-even discounts, certified optimisation and a digital twin calibrated to fresh vegetables*.
 
 Every simulated day the twin
 
