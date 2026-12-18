@@ -31,7 +31,7 @@ is shown only to check the twin; the twin never reads it.
 | Outputs: decisions & plan | Today's price and lot, current plan with certificate gap, 7-day plan, next-tier break-even discounts |
 | Plots | Profit, orders/sales/demand, price, waste, recovered demand, CUSUM, temperature and λ(T) |
 | Optimiser explorer | Expected profit against z at any price (stochastic vs deterministic) and the best profit against the price |
-| Policy comparison | Store practice, deterministic twin, stochastic twin (fixed plan) and twin + agent on the same seed |
+| Policy comparison | Store practice, twin lot at store price, deterministic twin, stochastic twin (fixed plan) and twin + agent on the same seed |
 | Agent log | Every trigger, its detail and the action taken; all plans |
 | About the model | Equations, inputs/outputs, rules and limitations |
 
@@ -72,17 +72,22 @@ data/presets.json      calibrated parameters of the four vegetables (derived dat
 test_twin.py           tests
 ```
 
-## Results with the default settings (broccoli, seed 7, 365 warm-up days, 180 test days)
+## Results with the default settings (broccoli, seed 7, 365 warm-up days, 180 test days, with events)
 
 | Policy | Profit (CNY) | Waste | Fill rate |
 |---|---|---|---|
 | Store practice | 2,835 | 18.1% | 80.2% |
+| Twin lot at store price | 2,758 | 21.0% | 87.5% |
 | Deterministic twin | 7,596 | 28.1% | 93.0% |
 | Stochastic twin (fixed plan) | 8,169 | 25.4% | 91.3% |
 | Twin + autonomous agent | 8,586 | 19.4% | 85.2% |
 
-The ordering is the same on seeds 11 and 23 (see `test_twin.py`). "Store practice" is a simple baseline (the store's
-mean price and an order of 1.2 × last week's mean sales), not a description of any real store.
+One seed is one simulated history. Over 30 seeds (closed-loop experiment of the article, `twin_experiment.py` in its
+supplementary material) the stochastic twin earns 0.3% more than the deterministic twin in a stationary store and 4.8%
+more with the three events; the twin's lot at the store's price earns 24.0% (stationary) and 25.9% (events) more
+than store practice; and the agent lowers waste but earns on average the same as the fixed plan, because the forecast already rescales the lot and the
+price stays at the upper limit of the price range. "Store practice" is a simple baseline (the store's mean price and an
+order of 1.2 × last week's mean sales), not a description of any real store.
 
 ## Limitations
 
