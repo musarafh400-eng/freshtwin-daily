@@ -30,6 +30,11 @@ for seed in (7, 11, 23):
     print(seed, {p: round(v['profit']) for p, v in res.items()})
     assert res['Stochastic twin (fixed plan)']['profit'] > res['Deterministic twin']['profit'] > res['Store practice']['profit']
     assert res['Twin + autonomous agent']['profit'] > res['Deterministic twin']['profit']
+tr0 = StoreTruth(sku='Broccoli', a=d['a'], b=d['b'], k=d['k'], beta=d['beta'], lam_ref=d['lam'], c1=d['costs'][0], q1=50, d1=0.05, q2=100,
+                 d2=0.10, plo=d['plo'], phi=d['phi'], p_store=d['pbar'], q_mean=d['q_mean_day'], C4=d['C4'])   # no events
+res = {p: tw_.kpis() for p, tw_ in compare(tr0, m, AgentConfig(), 7, W, T).items()}
+print('stationary, seed 7', {p: round(v['profit']) for p, v in res.items()})
+assert res['Twin lot at store price']['profit'] > res['Store practice']['profit']
 
 # 3. the app
 at = AppTest.from_file('app.py', default_timeout=600); at.run()
