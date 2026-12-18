@@ -1,0 +1,11 @@
+[theme]
+base = "light"
+primaryColor = "#2f6f4f"
+font = "sans serif"
+
+[server]
+headless = true
+maxUploadSize = 10
+
+[browser]
+gatherUsageStats = false
