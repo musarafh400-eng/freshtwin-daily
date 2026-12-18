@@ -8,7 +8,7 @@ from model import stoch as S
 from .estimation import estimate, theta_from_obs
 from .world import lam_at, make_world, price_list, simulate_day, open_hours_temp
 
-POLICIES = ('Store practice', 'Deterministic twin', 'Stochastic twin (fixed plan)', 'Twin + autonomous agent')
+POLICIES = ('Store practice', 'Twin lot at store price', 'Deterministic twin', 'Stochastic twin (fixed plan)', 'Twin + autonomous agent')
 
 
 @dataclass
@@ -116,7 +116,10 @@ class Twin:
         if c1 is None:                                                  # plans use the mean wholesale price of the last week
             c1 = float(np.mean([r['c1'] for r in self.recs[-7:]])) if self.recs else self.tr.c1
         P = self._P(e['a_hat'], self.m.b, lam_nom, eps, t, cm=c1 / self.tr.c1)
-        c = S.certify(P)
+        if self.policy == 'Twin lot at store price':                   # price kept at the store's price, lot optimised
+            o = best_at_price(P, self.tr.p_store); c = dict(o, gap=np.nan)
+        else:
+            c = S.certify(P)
         self.plan = Plan(day=t, reason=reason, p=float(c['p']), z=float(c['z']), val=float(c['val']), gap=float(c['gap']),
                          j=int(c['j']), a_hat=e['a_hat'], lam_ref=e['lam_ref'], lam_nominal=lam_nom, psi=e['psi'], cv=e['cv'],
                          c1=float(P.costs[0]))
@@ -131,7 +134,8 @@ class Twin:
             self.replan(t, 'handover')
             self._note(t, 'handover', f"a = {self.est['a_hat']:.2f}, lambda_ref = {self.est['lam_ref']:.3f}/day, "
                        f"psi = {self.est['psi']:.2f}, CV(F) = {self.est['cv']:.2f}",
-                       f"price {self.plan.p:.2f}, z* = {self.plan.z:.3f} (certificate gap {self.plan.gap:.0e})")
+                       f"price {self.plan.p:.2f}, z* = {self.plan.z:.3f}" + (f" (certificate gap {self.plan.gap:.0e})"
+                                                                              if np.isfinite(self.plan.gap) else ' (store price kept)'))
 
     # ----------------------------------------------------------------------------------------- daily decision
     def store_practice(self, t):
