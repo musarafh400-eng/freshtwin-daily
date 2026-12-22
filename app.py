@@ -16,7 +16,7 @@ import pandas as pd
 import streamlit as st
 
 from model import stoch as S
-from twin.engine import POLICIES, AgentConfig, Twin, TwinModel, best_at_price, compare
+from twin.engine import POLICIES, AgentConfig, Twin, TwinModel, best_at_price, compare, same_quantity_threshold
 from twin.world import OPEN_HOUR, TRADING_HOURS, StoreTruth, lam_at, price_list
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -60,7 +60,8 @@ with st.sidebar.expander('Simulated store (ground truth)'):
     a_mult = st.slider('True demand level (× calibrated)', 0.6, 1.4, 1.0, 0.05)
     lam_true = st.number_input('True deterioration rate at 4 °C (per day)', 0.01, 2.0, float(d['lam']), format='%.3f')
     q10_true = st.number_input('True Q10 of deterioration', 1.0, 4.0, 2.0, 0.1)
-    noise = st.slider('Day-to-day demand variability (log sd)', 0.05, 0.8, 0.39, 0.01)
+    noise = st.slider('Day-to-day demand variability (log sd)', 0.05, 0.8, round(float(d['cv']), 2), 0.01,
+                      help='Default: the coefficient of variation of the item\'s forecast errors in the article (Table 5).')
     rho = st.slider('Persistence of demand (AR coefficient)', 0.0, 0.9, 0.5, 0.05)
     weekend = st.slider('Weekend uplift', 0.0, 0.5, 0.15, 0.05)
     buffer = st.slider('Store practice: safety margin on last week\'s mean sales', 0.0, 0.6, 0.2, 0.05)
@@ -111,7 +112,16 @@ problems = []
 if not q1_ < q2_: problems.append('The second break must be larger than the first.')
 if not d1_ < d2_: problems.append('The second discount must be deeper than the first.')
 if not plo_ < phi_: problems.append('The lowest price must be below the highest.')
-if phi_ >= d['a'] * a_mult / d['b']: problems.append('Demand must be positive at the highest price.')
+if phi_ >= d['a'] * a_mult / d['b'] or d['a'] * a_mult + (b_ - d['b']) * d['pbar'] <= b_ * phi_:
+    problems.append('Demand must be positive at the highest price.')
+if plo_ <= max(v_, 0): problems.append('The lowest price must exceed the value of a leftover (Assumption A2).')
+c_low = c1_ * (1 - max(d1_, d2_)) * (1 + min(cost_pct if cost_day >= 0 else 0, 0))
+if v_ >= c_low: problems.append('The value of a leftover must be below the lowest wholesale price (Assumption A8).')
+P_chk = S.SP(form='lin', a=d['a'], b=d['b'], k=k_, lam=lam_true, beta=beta_, i=0.2 / 365, h0=0.0, f=0.0, C4=C4_, v=v_,
+             breaks=(0.0, np.inf), costs=(c_low,), plo=plo_, phi_=phi_, eps=np.ones(1))
+if S.Lam(P_chk, 0, phi_) >= 0:
+    problems.append('Condition (9) fails: at the highest price and the deepest discount a unit that is sure to be left over would '
+                    'still earn money through the display effect, so the optimal lot is unbounded. Lower β or the highest price.')
 if problems:
     for p_ in problems: st.error(p_)
     st.stop()
@@ -178,7 +188,7 @@ with tabs[0]:
         st.graphviz_chart("""digraph G { rankdir=TB; nodesep=0.35; ranksep=0.3; bgcolor="transparent"; node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11, color="#9bbf9b"];
  store [label="Physical store\\n(simulated)", fillcolor="#fde9d0"];
  data [label="Data streams\\nPOS sales & stock-out time,\\nsupplier price list, deliveries,\\nstocktake, waste, chiller sensor", fillcolor="#eef6ee"];
- est [label="State & parameter estimation\\ndemand from sales or stock-out time,\\na, lambda(T), weekdays, psi, F", fillcolor="#eef6ee"];
+ est [label="State & parameter estimation\\ndemand from sales or stock-out time\\n(Lemma 2), a, lambda(T), weekdays, psi, F", fillcolor="#eef6ee"];
  agent [label="Autonomous agent\\nCUSUM demand, cost change,\\nhorizon, cold-chain rule", fillcolor="#e8f0fb"];
  opt [label="Optimisation engine\\nProp. 1 price, Prop. 2 z*,\\nAlgorithm 2 certificate,\\nCorollary 1 forecast scaling", fillcolor="#eef6ee"];
  chk [label="Checks\\ncondition (9), certificate gap,\\nprice range", fillcolor="#eef6ee"];
@@ -246,15 +256,19 @@ with tabs[1]:
             st.info('The twin estimates its inputs when it takes control (end of warm-up).')
         else:
             e = tw.est
+            f_ = 1 + (tw.tr.shift_pct if 0 <= tw.tr.shift_day < tw.t else 0); p_ = tw.recs[-1]['price']
+            a_true = f_ * (tw.tr.a - tw.tr.b * p_) + tw.m.b * p_      # the intercept that gives the true mean demand at p_
             st.dataframe(pd.DataFrame({
                 'input': ['demand intercept a (kg/day)', 'deterioration λ at 4 °C (per day)', 'persistence ψ of the demand factor',
                           'variability of forecast errors (CV of F)', 'weekday factors (Mon…Sun)', 'days used'],
                 'twin estimate': [f"{e['a_hat']:.2f}", f"{e['lam_ref']:.3f}", f"{e['psi']:.2f}", f"{e['cv']:.2f}",
                                   ' '.join(f'{x:.2f}' for x in e['dow']), f"{e['n_days']}"],
-                'simulated truth': [f"{tw.tr.a * (1 + (tw.tr.shift_pct if 0 <= tw.tr.shift_day <= tw.t else 0)):.2f}",
+                'simulated truth': [f'{a_true:.2f}',
                                     f'{tw.tr.lam_ref:.3f}', f'AR {tw.tr.rho:.2f} (log scale)', '–', f'weekend +{tw.tr.weekend:.0%}', '–']}),
                 hide_index=True, width='stretch')
-            st.caption('The simulated truth is shown only to check the twin; the twin never reads it.')
+            st.caption('The simulated truth is shown only to check the twin; the twin never reads it. After a demand shift the '
+                       'true a is the intercept that gives the true mean demand at the latest price, because the shift scales '
+                       'the whole demand curve while the twin keeps the slope b.')
         st.subheader('Raw tables')
         which = st.selectbox('Table', ['Daily records', 'Plans', 'Agent log'])
         tab_df = (df if which == 'Daily records' else pd.DataFrame([asdict(p_) for p_ in tw.plans]) if which == 'Plans'
@@ -282,7 +296,12 @@ with tabs[2]:
                                     'expected profit (average day)': round(pl.val, 2), 'certificate gap': f'{pl.gap:.0e}' if np.isfinite(pl.gap) else '– (price fixed)',
                                     'a estimate': round(pl.a_hat, 2), 'λ nominal': round(pl.lam_nominal, 3),
                                     'CV of F': round(pl.cv, 2), 'wholesale price': round(pl.c1, 3)}]), hide_index=True, width='stretch')
-        st.markdown('**Plan for the next 7 days** (the forecast decays towards the weekday pattern; Corollary 1: only the lot changes)')
+        P9 = tw._P(tw.est['a_hat'], tw.m.b, pl.lam_nominal, [1.0], tw.t); lam9 = float(S.Lam(P9, len(P9.costs) - 1, P9.phi_))
+        st.caption(f'Checks: condition (9) {"holds" if lam9 < 0 else "FAILS"} (a unit sure to be left over changes the profit by {lam9:.2f} '
+                   f'CNY at the highest price and deepest discount) · price inside [{tw.m.plo:g}, {P9.phi_:.4g}] CNY/kg'
+                   + (' and at its upper limit, so read it as an upper bound' if pl.p >= P9.phi_ - 0.005 else ''))
+        st.markdown('**Plan for the next 7 days** (the forecast decays towards the weekday pattern; the plan price is kept and the lot '
+                    'follows the forecast, Corollary 1)')
         rows = []; r_last = tw.last_r
         for h in range(7):
             t_ = tw.t + h
@@ -294,18 +313,29 @@ with tabs[2]:
             rows.append({'date': tw.world['dates'][t_].date(), 'weekday': tw.world['dates'][t_].day_name()[:3], 'forecast factor': round(m_, 2),
                          'price': round(pl.p, 2), 'order kg': round(o_['lot'], 1), 'expected profit': round(o_['val'], 2)})
         st.dataframe(pd.DataFrame(rows), hide_index=True, width='stretch')
-        st.markdown('**Is the next discount tier worth reaching?** (Propositions 4–5, at the plan price)')
-        P0 = tw._P(tw.est['a_hat'], tw.m.b, pl.lam_nominal, [1.0] if tw.policy == 'Deterministic twin' else tw.est['F'], tw.t)
+        st.caption('As long as no quantity break binds, the best price and stocking factor are the same on every day. When the lot '
+                   'sits on a break, the stocking factor differs from the plan, and the best price could change as well.')
+        st.markdown('**Is the next discount tier worth reaching through a larger lot?** (Propositions 4–5, average day, at the plan price)')
+        P0 = tw._P(tw.est['a_hat'], tw.m.b, pl.lam_nominal, tw.est['F'], tw.t)
         P1 = S.single_cost(P0); base = best_at_price(P1, pl.p); out = []
         for q_, d_ in ((tw.tr.q1, tw.tr.d1), (tw.tr.q2, tw.tr.d2)):
-            if q_ > base['lot']:
+            if q_ > base['lot'] > 1e-6:
                 th = S.thresholds(P0, q_, fixed_price=pl.p)
-                out.append({'break (kg)': q_, 'offered discount': f'{d_:.0%}', 'break-even discount': pct(th['dL']),
-                            'deterministic threshold': pct(th['dL_od']), 'worth it?': 'yes' if d_ >= th['dL'] else 'no'})
+                zq = q_ / (float(P1.D(pl.p)) * P1.s)
+                out.append({'break (kg)': f'{q_:g}', '× best lot': f"{q_ / base['lot']:.2f}", 'offered': f'{d_:.0%}', 'break-even d_L': pct(th['dL']),
+                            'mean-demand plan d_det': pct(same_quantity_threshold(P0, q_, pl.p)), 'all extra units wasted d_od': pct(th['dL_od']),
+                            'left over at the break': pct(S.evaluate(P1, pl.p, zq, 0)['left_share']), 'worth it?': 'yes' if d_ >= th['dL'] else 'no'})
         if out:
             st.dataframe(pd.DataFrame(out), hide_index=True, width='stretch')
-        else:
+            st.caption('d_L: smallest discount at which raising the lot to the break pays when demand is uncertain. d_det: what a plan '
+                       'based on mean demand would ask for the same quantity, starting from its own mean-demand lot; it is usually too '
+                       'high but can be too low. d_od: the rule that treats every unit above the best lot as waste; it is never below '
+                       'd_L (Proposition 5). Left over: share of the lot unsold at closing. Where demand is elastic, a price cut '
+                       'combined with a larger stocking factor can need a smaller discount (article, Section 7.3).')
+        elif base['lot'] > 1e-6:
             st.write('The lot already reaches the deepest tier.')
+        else:
+            st.write('At the plan price no purchase pays without a discount.')
 
 # -------------------------------------------------------------------------------------------------------- plots
 with tabs[3]:
@@ -359,8 +389,8 @@ with tabs[4]:
         e = tw.est; lam_nom = lam_at(e['lam_ref'], tw.m.Q10, e['T_nominal'])
         P = tw._P(e['a_hat'], tw.m.b, lam_nom, e['F'], min(tw.t, tw.n - 1)); Pd = S.deterministic(P)
         st.write('The optimisation problem the twin solves, with its current estimates (average day, m = 1).')
-        p_x = st.slider('Price (CNY/kg)', float(tw.m.plo), float(tw.m.phi), float(tw.plan.p if tw.plan else tw.tr.p_store),
-                        step=float((tw.m.phi - tw.m.plo) / 200))
+        p_x = st.slider('Price (CNY/kg)', float(tw.m.plo), float(P.phi_), float(min(tw.plan.p if tw.plan else tw.tr.p_store, P.phi_)),
+                        step=float((P.phi_ - tw.m.plo) / 200))
         o, od = best_at_price(P, p_x), best_at_price(Pd, p_x); od_real = S.evaluate(P, p_x, od['z'])
         x1, x2, x3 = st.columns(3)
         x1.metric('Optimal lot at this price', f"{o['lot']:.1f} kg", f"z* = {o['z']:.3f}", delta_color='off')
@@ -374,13 +404,13 @@ with tabs[4]:
                                          legend=alt.Legend(orient='bottom', labelLimit=300)))
                          + alt.Chart(pd.DataFrame(dict(z=[o['z']]))).mark_rule(strokeDash=[4, 3]).encode(x='z')).properties(height=300),
                         width='stretch')
-        ps = np.linspace(tw.m.plo, tw.m.phi, 41)
+        ps = np.linspace(tw.m.plo, P.phi_, 41)
         prof = pd.DataFrame([dict(price=p_, profit=best_at_price(P, p_)['val']) for p_ in ps])
         st.markdown('**Best expected profit against the price** (lot optimised at each price)')
         st.altair_chart(alt.Chart(prof).mark_line(color=GREEN).encode(x=alt.X('price', title='Price (CNY/kg)'), y=alt.Y('profit', title='CNY per day'))
                         .properties(height=240), width='stretch')
         st.caption('Joint optima at the edge of the price range should be read as bounds: the price response is trusted only '
-                   'within the observed range (article, Section 8).')
+                   'within the observed range (article, Sections 7.5 and 9).')
 
 # ---------------------------------------------------------------------------------------------- policy comparison
 @st.cache_data(show_spinner=False, max_entries=20)
@@ -413,8 +443,13 @@ with tabs[5]:
         st.caption('Store practice keeps the usual price and orders (1 + margin) × last week\'s mean sales. The twin lot at store '
                    'price keeps that price and orders the optimal lot (Proposition 2, Corollary 1). The deterministic twin uses the same '
                    'estimates and optimiser with ε ≡ 1 (it stocks the forecast mean). The stochastic twin keeps the plan made at '
-                   'hand-over; the agent re-plans on demand, cost, horizon and cold-chain triggers. One seed is one simulated history: '
-                   'over 30 seeds (see the article) the agent lowers waste but earns on average the same as the fixed plan.')
+                   'hand-over; the agent re-plans on demand, cost, horizon and cold-chain triggers.')
+        st.info('One seed is one simulated history. Over the 30 seeds of the article (broccoli, Section 8.3), planning with the demand '
+                'distribution instead of its mean adds 0.3% to the profit in a stationary store and 4.8% with the three events. '
+                'The twin\'s lot at the store\'s price earns 24.0% and 25.9% more than store practice; with events it earns more in 29 '
+                'of the 30 seeds, and the default seed 7 is the exception. '
+                'The agent lowers the waste share with events from 23.2% to 21.0%, but its profit equals that of the fixed plan on '
+                'average (+0.1%, between −7.3% and +6.9%).')
 
 # ------------------------------------------------------------------------------------------------------ agent log
 with tabs[6]:
@@ -439,12 +474,13 @@ with tabs[7]:
     st.write('with lost sales after a stock-out and leftovers removed at closing. The expected profit of bracket j is')
     st.latex(r"\Pi_j(p,z)=D(p)\{pA(z)-B_j(z)\}-K,\qquad p_j^\circ(z)=\tfrac12\Big(\tfrac ab+\tfrac{B_j(z)}{A(z)}\Big)\ \ \text{(Proposition 1)}")
     st.write('For a given price the profit is concave in z with the critical-fractile condition of Proposition 2; '
-             'Algorithm 2 certifies the joint optimum over all discount brackets. By Corollary 1 a forecast m_t only scales '
-             'the lot, so each morning the twin orders S_t = σ z* m_t D(p*).')
+             'Algorithm 2 certifies the joint optimum over all discount brackets within a relative tolerance of 10⁻⁶. By '
+             'Corollary 1 a forecast m_t only scales the lot as long as no quantity break or capacity limit binds, so each morning the '
+             'twin orders S_t = σ z* m_t D(p*); if a break binds, it projects the lot onto the best discount bracket at p*.')
     st.markdown("""
 | Inputs (from the store) | Used for | Outputs (to the store) |
 |---|---|---|
-| POS sales by hour, price, stock-out time | demand scale of each day, *uncensored*: units sold (no stock-out) or S̃(τ) = S/θ (stock-out) | selling price p* (shelf labels) |
+| POS sales by hour, price, stock-out time | demand scale θ of each day (Lemma 2): from the units sold, or θ = S/S̃(τ) if the stock runs out at τ | selling price p* (shelf labels) |
 | Supplier price list and discount tiers | unit costs c_j, breaks q_j | order S_t (purchase order) |
 | Deliveries and stocktake | lot, leftovers | stocking factor z*, bracket |
 | Waste write-offs and chiller temperature | λ(T) = λ_ref·Q10^((T−4)/10) | certificate gap, break-even discounts (Props. 4–5) |
@@ -453,13 +489,25 @@ with tabs[7]:
     st.markdown("""**Estimation.** At hand-over (and at each re-calibration) the twin estimates λ_ref from the spoilage records,
 the demand intercept a from the recovered demand scales, weekday factors, the persistence ψ of the demand factor and the
 empirical distribution F of the previous-day forecast errors (the shock distribution of the article). The price slope b,
-k, β and Q10 are assumed known.
+k, β and Q10 are assumed known. If the model holds, stock-outs do not bias these estimates downwards.
 
 **Agent rules.** Each evening the agent standardises the log forecast error and updates a two-sided CUSUM; on an
-alarm it waits for a few days of new data, re-estimates a on the data since the estimated change point and re-plans.
-It also re-plans when the 3-day mean wholesale price moves by more than the tolerance, every horizon days, and on a
-cold-chain alarm it orders with λ(T) at the observed temperature.
+alarm it waits for 14 days of new data (adjustable), re-estimates a on the data since the estimated change point and
+re-plans. It also re-plans when the 3-day mean wholesale price moves by more than the tolerance and every 28 days
+(adjustable), when it re-estimates all inputs; after a detected shift it uses only the data since the shift, and for the
+first 60 of these days it re-estimates a alone. After a cold-chain alarm it orders with λ(T) at the observed temperature.
+
+**Why re-planning adds little profit here.** The previous-day forecast already passes the fraction ψ of a lasting change in
+demand on to the lot (0.32–0.67 at the hand-over in the article, mean 0.49). The best price stays at or near the upper limit
+of the price range. A new plan therefore acts mainly on the lot, and near the optimum the expected profit is flat in the lot.
+Re-planning may matter more where the best price lies inside the range, as for shiitake; the article has not tested this.
 
 **Limitations.** The store is simulated and follows the model's structure, so a run tests the data pipeline, estimation
 and re-planning logic, not the model's validity for a real store. Parameter values are the article's calibration and
-illustrative assumptions. The price response is trusted only within the price range.""")
+illustrative assumptions. The price response is trusted only within the price range, and a recommended price at the upper
+limit should be read as an upper bound. The closed-loop results of the article are for broccoli; the other three vegetables
+use the calibration of Table 6 in the same simulated store, and shiitake is the least certain of them.
+
+**Article.** *A price-setting newsvendor model for deteriorating items under all-units quantity discounts: Break-even
+discounts, certified optimisation and a digital twin calibrated to fresh vegetables* (submitted manuscript). Numbers of
+propositions, conditions, tables and sections in this app refer to that manuscript.""")

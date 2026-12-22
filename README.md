@@ -7,13 +7,14 @@ Every simulated day the twin
 
 1. receives the store's data streams: hourly POS sales with the stock-out time, the supplier price list, deliveries and
    stocktake, waste write-offs and the chiller temperature;
-2. updates its estimates: the uncensored demand of the day (from sales, or from the stock-out time), the demand
+2. updates its estimates: the uncensored demand of the day (Lemma 2: from sales, or from the stock-out time), the demand
    intercept *a*, the deterioration rate λ(T) = λ_ref·Q10^((T−4)/10), weekday factors, the persistence ψ of the demand
    factor and the empirical distribution F of forecast errors;
 3. solves the article's model: closed-form price (Proposition 1), optimal stocking factor (Proposition 2), certified
-   joint optimum over the discount brackets (Algorithm 2), forecast scaling of the lot (Corollary 1) and break-even
-   discounts (Propositions 4–5);
-4. sends the decisions back to the store: the shelf price and the order S_t = σ·z*·m_t·D(p*);
+   joint optimum over the discount brackets (Algorithm 2), forecast scaling of the lot (Corollary 1, as long as no
+   quantity break or capacity limit binds) and break-even discounts (Propositions 4–5);
+4. sends the decisions back to the store: the shelf price and the order S_t = σ·z*·m_t·D(p*), projected onto the best
+   discount bracket;
 5. runs an autonomous agent that re-plans on a demand shift (two-sided CUSUM), a wholesale-price change, a periodic
    horizon, and a cold-chain alarm.
 
@@ -27,7 +28,7 @@ is shown only to check the twin; the twin never reads it.
 |---|---|
 | Overview | Loop diagram, electronic shelf label, today's order, yesterday's sales, waste and cold-chain status |
 | Inputs: data streams | Hourly POS, 24 h chiller temperature, supplier price list, stocktake, waste, estimates vs truth, raw tables, CSV download |
-| Outputs: decisions & plan | Today's price and lot, current plan with certificate gap, 7-day plan, next-tier break-even discounts |
+| Outputs: decisions & plan | Today's price and lot, current plan with certificate gap, condition (9), 7-day plan, break-even discounts of the next tiers |
 | Plots | Profit, orders/sales/demand, price, waste, recovered demand, CUSUM, temperature and λ(T) |
 | Optimiser explorer | Expected profit against z at any price (stochastic vs deterministic) and the best profit against the price |
 | Policy comparison | Store practice, twin lot at store price, deterministic twin, stochastic twin (fixed plan) and twin + agent on the same seed |
@@ -41,8 +42,8 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-Python 3.11–3.13. `python test_twin.py` checks the estimation, the policy ordering on three seeds and every tab and
-button of the app (about 5 minutes).
+Python 3.11–3.13. `python test_twin.py` checks the estimation, the policy ordering on three seeds, the thresholds of the
+mean-demand plan against Table 8 of the article, the input checks and every tab and button of the app (about 5 minutes).
 
 ## Put it online (Streamlit Community Cloud, free)
 
@@ -54,10 +55,6 @@ button of the app (about 5 minutes).
 
 The app starts in about two minutes. Free apps go to sleep after some days without visitors and wake up on the next
 visit.
-
-**Double-anonymised review.** While the article is under double-anonymised review, use a repository and app URL that do
-not contain the authors' names, and do not link the GitHub profile from the article. After acceptance the link can be
-added to the data and code statement.
 
 ## Files
 
@@ -81,15 +78,36 @@ test_twin.py           tests
 | Stochastic twin (fixed plan) | 8,169 | 25.4% | 91.3% |
 | Twin + autonomous agent | 8,586 | 19.4% | 85.2% |
 
-One seed is one simulated history. Over 30 seeds (closed-loop experiment of the article, `twin_experiment.py` in its
-supplementary material) the stochastic twin earns 0.3% more than the deterministic twin in a stationary store and 4.8%
-more with the three events; the twin's lot at the store's price earns 24.0% (stationary) and 25.9% (events) more
-than store practice; and the agent lowers waste but earns on average the same as the fixed plan, because the forecast already rescales the lot and the
-price stays at the upper limit of the price range. "Store practice" is a simple baseline (the store's mean price and an
-order of 1.2 × last week's mean sales), not a description of any real store.
+One seed is one simulated history. The article reports 30 seeds (Section 8.3, Table 11; `twin_experiment.py` in its
+supplementary material):
+
+- Planning with the demand distribution instead of its mean earns 0.3% more in a stationary store and 4.8% more with the
+  three events.
+- The twin's lot at the store's price earns 24.0% (stationary) and 25.9% (events) more than store practice. With events
+  it earns more in 29 of the 30 seeds; seed 7, shown above, is the exception.
+- With events, the agent lowers the waste share from 23.2% to 21.0%, but its profit equals that of the fixed plan on
+  average (+0.1%, between −7.3% and +6.9%). The previous-day forecast already passes part of a lasting change in demand
+  (the fraction ψ, 0.32–0.67 at the hand-over) on to the lot; the best price stays at or near the upper limit of the
+  price range; and near the optimum the expected profit is flat in the lot.
+
+"Store practice" is a simple baseline (the store's mean price and an order of 1.2 × last week's mean sales), not a
+description of any real store.
+
+## Reading the break-even discounts
+
+The table in *Outputs: decisions & plan* gives three thresholds for reaching a discount tier through a larger lot at the
+plan price:
+
+| Threshold | Meaning |
+|---|---|
+| d_L | smallest discount at which the larger lot pays when demand is uncertain (Proposition 4) |
+| d_det | what a plan based on mean demand asks for the same quantity, starting from its own mean-demand lot; it can be above or below d_L (Section 7.3) |
+| d_od | the rule that treats every unit above the best lot as waste; never below d_L (Proposition 5) |
 
 ## Limitations
 
 The store is simulated and follows the model's structure, so a run tests the data pipeline, the estimation and the
 re-planning logic, not the model's validity for a real store. Parameter values are the article's calibration and
-illustrative assumptions; the price response is trusted only within the observed price range.
+illustrative assumptions; the price response is trusted only within the observed price range, and a price at the upper limit
+should be read as an upper bound. The article's closed-loop results are for broccoli. The other three vegetables use their
+calibration (Table 6) in the same simulated store; shiitake is the least certain of them.
