@@ -50,9 +50,19 @@ def best_at_price(P, p):
         if not np.isfinite(zs) and not np.isfinite(zh): continue
         z = max(zs, zl)
         if np.isfinite(zh): z = min(z, zh * (1 - 1e-12))
+        if z <= 0: z = 1e-9                                             # no purchase pays at this price: an (almost) empty lot
         e = S.evaluate(P, p, z, j)
         if best is None or e['val'] > best['val']: best = e
     return best
+
+
+def same_quantity_threshold(P, q, p):
+    """break-even discount that the deterministic model gives for the quantity q at price p (d_det, Section 7.3 of the
+    article). Its baseline is its own mean-demand lot, not the optimal lot, so it can lie above or below d_L."""
+    Pd = S.single_cost(S.deterministic(P)); D = float(Pd.D(p)); z0 = S.zstar(Pd, 0, p); zq = q / (D * Pd.s)
+    if zq <= z0: return 0.0                                            # the mean-demand lot already reaches the break
+    gain = S.profit(Pd, p, z0, 0) - S.profit(Pd, p, zq, 0)
+    return max(0.0, float(gain / (Pd.costs[0] * D * S.AB(Pd, zq, 0)[2])))
 
 
 @dataclass
@@ -91,8 +101,9 @@ class Twin:
         if cm is None: cm = float(self.world['cost_mult'][t])
         breaks, costs = price_list(self.tr, cm)
         m = self.m
+        phi = min(m.phi, 0.99 * a / b)                                  # demand must stay positive on the price set (A2)
         return S.SP(form='lin', a=a, b=b, k=m.k, lam=lam, beta=m.beta, h0=m.h0, i=m.i, f=m.f, C4=m.C4, v=m.v, K=m.K,
-                    L=1.0, breaks=breaks, costs=costs, plo=m.plo, phi_=m.phi, eps=np.asarray(eps, float))
+                    L=1.0, breaks=breaks, costs=costs, plo=m.plo, phi_=phi, eps=np.asarray(eps, float))
 
     def _note(self, t, rule, detail, action):
         self.log.append(dict(day=t, date=self.world['dates'][t].date(), rule=rule, detail=detail, action=action))
